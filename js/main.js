@@ -60,13 +60,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Update active state of language buttons
         document.querySelectorAll('.lang-btn').forEach(btn => {
-            if (btn.getAttribute('data-lang') === lang) {
-                btn.classList.add('text-gold', 'font-bold');
-                btn.classList.remove('text-muted');
-            } else {
-                btn.classList.remove('text-gold', 'font-bold');
-                btn.classList.add('text-muted');
+            const active = btn.getAttribute('data-lang') === lang;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-pressed', active);
+        });
+
+        // Location follows the language: English → Malta, French → Tunis
+        document.querySelectorAll('[data-lang-only]').forEach(el => {
+            el.hidden = el.getAttribute('data-lang-only') !== lang;
+        });
+
+        // WhatsApp follows the language too; concern rows pre-fill a message
+        const waNumber = { en: '35677418079', fr: '21655590905' }[lang];
+        const waIntro = {
+            en: "Hello, I'd like a consultation for: ",
+            fr: 'Bonjour, je souhaite une consultation pour : '
+        }[lang];
+        document.querySelectorAll('[data-wa]').forEach(a => {
+            let url = `https://wa.me/${waNumber}`;
+            if (a.hasAttribute('data-wa-topic')) {
+                const topic = a.querySelector('.concern-name')?.textContent.trim();
+                if (topic) url += `?text=${encodeURIComponent(waIntro + topic.toLowerCase())}`;
             }
+            a.href = url;
         });
     };
 
@@ -109,15 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const y = window.scrollY;
 
         // Header shrink
-        if (header) {
-            if (y > 60) {
-                header.classList.add('shadow-md', 'bg-white/95');
-                header.classList.remove('bg-white/90');
-            } else {
-                header.classList.remove('shadow-md', 'bg-white/95');
-                header.classList.add('bg-white/90');
-            }
-        }
+        if (header) header.classList.toggle('is-scrolled', y > 24);
 
         // Scroll-to-top
         if (scrollTopBtn) {
@@ -128,37 +136,48 @@ document.addEventListener('DOMContentLoaded', () => {
     if (scrollTopBtn) {
         scrollTopBtn.addEventListener('click', (e) => {
             e.preventDefault();
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            window.scrollTo({ top: 0 });
         });
     }
 
     // ── Reviews Carousel ──
-    const reviews = document.querySelectorAll('.review-card');
-    const prevReview = document.getElementById('prevReview');
-    const nextReview = document.getElementById('nextReview');
-    let currentReview = 0;
+    const reviewBox = document.getElementById('reviewCarousel');
+    if (reviewBox) {
+        const slides = reviewBox.querySelectorAll('.review-slide');
+        const dots = reviewBox.querySelectorAll('.review-dots span');
+        const counter = document.getElementById('reviewCount');
+        const pad = (n) => String(n).padStart(2, '0');
+        let current = 0;
 
-    function showReview(index) {
-        reviews.forEach(r => {
-            r.classList.remove('active');
-            r.style.display = 'none';
+        const go = (dir) => {
+            const next = (current + dir + slides.length) % slides.length;
+            reviewBox.style.setProperty('--dir', dir);
+            slides.forEach(sl => sl.classList.remove('is-leaving'));
+            slides[current].classList.remove('is-active');
+            slides[current].classList.add('is-leaving');
+            slides[current].setAttribute('aria-hidden', 'true');
+            slides[next].classList.add('is-active');
+            slides[next].removeAttribute('aria-hidden');
+            dots.forEach((d, i) => d.classList.toggle('is-active', i === next));
+            if (counter) counter.textContent = `${pad(next + 1)} / ${pad(slides.length)}`;
+            current = next;
+        };
+
+        document.getElementById('prevReview')?.addEventListener('click', () => go(-1));
+        document.getElementById('nextReview')?.addEventListener('click', () => go(1));
+
+        reviewBox.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft') go(-1);
+            if (e.key === 'ArrowRight') go(1);
         });
-        reviews[index].style.display = 'block';
-        void reviews[index].offsetWidth; // Force reflow for animation
-        reviews[index].classList.add('active');
-    }
 
-    if (nextReview && reviews.length > 0) {
-        nextReview.addEventListener('click', () => {
-            currentReview = (currentReview + 1) % reviews.length;
-            showReview(currentReview);
-        });
-    }
-
-    if (prevReview && reviews.length > 0) {
-        prevReview.addEventListener('click', () => {
-            currentReview = (currentReview - 1 + reviews.length) % reviews.length;
-            showReview(currentReview);
+        let startX = null;
+        reviewBox.addEventListener('touchstart', (e) => { startX = e.touches[0].clientX; }, { passive: true });
+        reviewBox.addEventListener('touchend', (e) => {
+            if (startX === null) return;
+            const dx = e.changedTouches[0].clientX - startX;
+            if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1);
+            startX = null;
         });
     }
 
@@ -166,11 +185,31 @@ document.addEventListener('DOMContentLoaded', () => {
     const carousel = document.getElementById('resultsCarousel');
     const prevBtn = document.getElementById('prevBtn');
     const nextBtn = document.getElementById('nextBtn');
+    const progress = document.getElementById('resultsProgress');
+    const count = document.getElementById('resultsCount');
 
     if (carousel && prevBtn && nextBtn) {
-        const scrollAmount = 340;
-        nextBtn.addEventListener('click', () => carousel.scrollBy({ left: scrollAmount, behavior: 'smooth' }));
-        prevBtn.addEventListener('click', () => carousel.scrollBy({ left: -scrollAmount, behavior: 'smooth' }));
+        const items = carousel.querySelectorAll('.result-item');
+        const pad = (n) => String(n).padStart(2, '0');
+        const step = () => (items[0]?.offsetWidth || 360) + parseFloat(getComputedStyle(carousel).columnGap || 16);
+
+        nextBtn.addEventListener('click', () => carousel.scrollBy({ left: step() }));
+        prevBtn.addEventListener('click', () => carousel.scrollBy({ left: -step() }));
+
+        const update = () => {
+            const max = carousel.scrollWidth - carousel.clientWidth;
+            const ratio = max > 0 ? carousel.scrollLeft / max : 1;
+            const visible = Math.max(1, Math.round(carousel.clientWidth / step()));
+            const first = Math.min(items.length, Math.round(carousel.scrollLeft / step()) + 1);
+            const last = Math.min(items.length, first + visible - 1);
+            if (progress) progress.style.transform = `scaleX(${Math.max(visible / items.length, ratio)})`;
+            if (count) count.textContent = `${pad(last)} / ${pad(items.length)}`;
+            prevBtn.disabled = carousel.scrollLeft <= 2;
+            nextBtn.disabled = carousel.scrollLeft >= max - 2;
+        };
+        carousel.addEventListener('scroll', update, { passive: true });
+        window.addEventListener('resize', update);
+        update();
     }
 
     // ── Scroll Reveal Animation ──
